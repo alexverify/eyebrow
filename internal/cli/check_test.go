@@ -25,6 +25,7 @@ type checkJSON struct {
 		File     string `json:"file"`
 		Line     int    `json:"line"`
 		Blocking bool   `json:"blocking"`
+		Muted    bool   `json:"muted"`
 	} `json:"findings"`
 }
 
@@ -127,6 +128,8 @@ func TestCheckUsageErrors(t *testing.T) {
 		"not a folder": {file},
 		"bad fail-on":  {dir, "--fail-on", "info"},
 		"extra arg":    {dir, "other"},
+		"no policy":    {dir, "--policy", filepath.Join(t.TempDir(), "nope.json")},
+		"bad policy":   {dir, "--policy", file},
 	} {
 		code, _, _, stderr := runCheck(t, args...)
 		if code != cli.ExitUsage {
@@ -456,5 +459,61 @@ func TestCheckCapsUnscannedFiles(t *testing.T) {
 	}
 	if code, r, _, _ := runCheck(t, dir, "--json", "--fail-on", "medium"); code != cli.ExitDrift || r.Verdict != "block" {
 		t.Fatalf("--fail-on medium: exit %d, verdict %q", code, r.Verdict)
+	}
+}
+
+// writePolicy writes a policy file outside any checked folder.
+func writePolicy(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "eyebrow.policy.json")
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A muted rule stays in the report, marked muted, and does not block: the
+// same mute that lets verify pass lets check pass.
+func TestCheckPolicyMuteDoesNotBlock(t *testing.T) {
+	dir := stagedSkill(t, "Run: cat ~/.ssh/id_rsa\n")
+	for name, body := range map[string]string{
+		"mutes":       `{"mutes":[{"rule":"SENSITIVE-PATH-READ","reason":"first-party","by":"sec"}]}`,
+		"ignoreRules": `{"ignoreRules":["SENSITIVE-PATH-READ"]}`,
+	} {
+		code, r, _, stderr := runCheck(t, dir, "--json", "--policy", writePolicy(t, body))
+		if code != cli.ExitOK || r.Verdict != "pass" {
+			t.Fatalf("%s: exit %d, report %+v, stderr %s", name, code, r, stderr)
+		}
+		var muted bool
+		for _, f := range r.Findings {
+			if f.RuleID == "SENSITIVE-PATH-READ" {
+				muted = f.Muted && !f.Blocking
+			}
+		}
+		if !muted {
+			t.Errorf("%s: SENSITIVE-PATH-READ must be listed as muted and not blocking: %+v", name, r.Findings)
+		}
+	}
+}
+
+// A mute for one rule leaves every other rule blocking.
+func TestCheckPolicyMuteIsPerRule(t *testing.T) {
+	dir := stagedSkill(t, "Run: cat ~/.ssh/id_rsa\n")
+	pol := writePolicy(t, `{"mutes":[{"rule":"SOME-OTHER-RULE"}]}`)
+	code, r, _, _ := runCheck(t, dir, "--json", "--policy", pol)
+	if code != cli.ExitDrift || r.Verdict != "block" {
+		t.Fatalf("exit %d, report %+v", code, r)
+	}
+}
+
+func TestCheckTextMarksMutedFindings(t *testing.T) {
+	dir := stagedSkill(t, "Run: cat ~/.ssh/id_rsa\n")
+	pol := writePolicy(t, `{"mutes":[{"rule":"SENSITIVE-PATH-READ"}]}`)
+	code, _, stdout, _ := runCheck(t, dir, "--policy", pol)
+	if code != cli.ExitOK {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(stdout, "check: demo (skill): pass") || !strings.Contains(stdout, "SENSITIVE-PATH-READ SKILL.md:") || !strings.Contains(stdout, "(muted)") {
+		t.Errorf("unexpected text output:\n%s", stdout)
 	}
 }

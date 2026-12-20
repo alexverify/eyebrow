@@ -13,10 +13,12 @@ import (
 	"github.com/alexverify/eyebrow/internal/adapters/analyze"
 	"github.com/alexverify/eyebrow/internal/adapters/discover"
 	"github.com/alexverify/eyebrow/internal/adapters/hash"
+	"github.com/alexverify/eyebrow/internal/adapters/policystore"
 	"github.com/alexverify/eyebrow/internal/adapters/resolve"
 	"github.com/alexverify/eyebrow/internal/app/ports"
 	"github.com/alexverify/eyebrow/internal/app/scan"
 	"github.com/alexverify/eyebrow/internal/domain/finding"
+	"github.com/alexverify/eyebrow/internal/domain/policy"
 )
 
 // checkFinding is one finding in check's output: location and rule only. File
@@ -29,6 +31,9 @@ type checkFinding struct {
 	File     string `json:"file,omitempty"`
 	Line     int    `json:"line,omitempty"`
 	Blocking bool   `json:"blocking"`
+	// Muted marks a finding the --policy file suppresses. It stays listed so
+	// the suppression is visible, and it never blocks.
+	Muted bool `json:"muted,omitempty"`
 }
 
 type checkReport struct {
@@ -51,16 +56,18 @@ const maxUnscannedListed = 20
 // runCheck scans one folder as an untrusted skill or plugin: the install gate
 // for a package staged before it lands. Local resolution is confined to the
 // folder and the resolver is offline; Build is used, never Run, so nothing is
-// written. Exit 1 when any finding reaches --fail-on.
+// written. Exit 1 when any finding reaches --fail-on. --policy applies the
+// team's ignoreRules and mutes, the same ones verify applies.
 func (a *App) runCheck(ctx context.Context, args []string) int {
 	fs := a.flagSet("check")
 	jsonOut := fs.Bool("json", false, "machine-readable JSON output")
 	failOn := fs.String("fail-on", "high", "lowest severity that fails the check (critical|high|medium|low)")
+	policyPath := fs.String("policy", "", "policy file whose ignoreRules and mutes apply (default: none)")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
 	if fs.NArg() == 0 {
-		_, _ = fmt.Fprintln(a.Stderr, "check: missing folder (usage: eyebrow check <dir> [--json] [--fail-on high])")
+		_, _ = fmt.Fprintln(a.Stderr, "check: missing folder (usage: eyebrow check <dir> [--json] [--fail-on high] [--policy file])")
 		return ExitUsage
 	}
 	dir := fs.Arg(0)
@@ -80,6 +87,11 @@ func (a *App) runCheck(ctx context.Context, args []string) int {
 		return ExitUsage
 	}
 	root, err := checkFolder(dir)
+	if err != nil {
+		_, _ = fmt.Fprintf(a.Stderr, "check: %v\n", err)
+		return ExitUsage
+	}
+	pol, err := checkPolicy(*policyPath)
 	if err != nil {
 		_, _ = fmt.Fprintf(a.Stderr, "check: %v\n", err)
 		return ExitUsage
@@ -113,13 +125,14 @@ func (a *App) runCheck(ctx context.Context, args []string) int {
 	seen := map[checkFinding]bool{}
 	unscanned := 0
 	for _, f := range e.Findings {
-		blocking := f.Severity.AtLeast(threshold)
+		muted := pol.Ignores(f.RuleID)
+		blocking := !muted && f.Severity.AtLeast(threshold)
 		if blocking {
 			rep.Verdict = "block"
 		}
 		cf := checkFinding{
 			RuleID: f.RuleID, Severity: string(f.Severity), OWASP: f.OWASP,
-			File: f.File, Line: f.Line, Blocking: blocking,
+			File: f.File, Line: f.Line, Blocking: blocking, Muted: muted,
 		}
 		if seen[cf] {
 			continue
@@ -147,6 +160,22 @@ func (a *App) runCheck(ctx context.Context, args []string) int {
 		return ExitDrift
 	}
 	return ExitOK
+}
+
+// checkPolicy loads the --policy file. No flag means no policy. A file the
+// caller named must exist: a typo must not silently drop every mute.
+func checkPolicy(path string) (policy.Policy, error) {
+	if path == "" {
+		return policy.Default(), nil
+	}
+	p, present, err := policystore.Load(path)
+	if err != nil {
+		return policy.Policy{}, fmt.Errorf("policy: %w", err)
+	}
+	if !present {
+		return policy.Policy{}, fmt.Errorf("policy %q: file not found", path)
+	}
+	return p, nil
 }
 
 // checkFolder returns dir as an absolute path with every symlink resolved, the
@@ -185,7 +214,11 @@ func writeCheckText(w io.Writer, r checkReport) {
 		if f.Line > 0 {
 			loc = fmt.Sprintf("%s:%d", loc, f.Line)
 		}
-		_, _ = fmt.Fprintf(w, "  [%s] %s %s\n", f.Severity, f.RuleID, loc)
+		muted := ""
+		if f.Muted {
+			muted = " (muted)"
+		}
+		_, _ = fmt.Fprintf(w, "  [%s] %s %s%s\n", f.Severity, f.RuleID, loc, muted)
 	}
 	if r.UnscannedOmitted > 0 {
 		_, _ = fmt.Fprintf(w, "  … %d more CHECK-UNSCANNED-FILE not listed\n", r.UnscannedOmitted)
