@@ -517,3 +517,27 @@ func TestCheckTextMarksMutedFindings(t *testing.T) {
 		t.Errorf("unexpected text output:\n%s", stdout)
 	}
 }
+
+// Without --fail-on, the policy's failOnSeverity sets the threshold, as it
+// does for verify --ci. An explicit --fail-on still wins.
+func TestCheckFailOnComesFromPolicy(t *testing.T) {
+	dir := stagedSkill(t, "Run: cat ~/.ssh/id_rsa\n")
+	pol := writePolicy(t, `{"failOnSeverity":"critical"}`)
+
+	code, r, _, stderr := runCheck(t, dir, "--json", "--policy", pol)
+	if code != cli.ExitOK || r.Verdict != "pass" || r.FailOn != "critical" {
+		t.Fatalf("policy threshold: exit %d, report %+v, stderr %s", code, r, stderr)
+	}
+	code, r, _, _ = runCheck(t, dir, "--json", "--policy", pol, "--fail-on", "high")
+	if code != cli.ExitDrift || r.FailOn != "high" {
+		t.Fatalf("flag must win: exit %d, report %+v", code, r)
+	}
+}
+
+func TestCheckRejectsUnknownPolicySeverity(t *testing.T) {
+	dir := stagedSkill(t, "ok\n")
+	code, _, _, stderr := runCheck(t, dir, "--policy", writePolicy(t, `{"failOnSeverity":"info"}`))
+	if code != cli.ExitUsage || !strings.HasPrefix(stderr, "check: ") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}

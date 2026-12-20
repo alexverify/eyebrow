@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -79,10 +80,7 @@ func (a *App) runCheck(ctx context.Context, args []string) int {
 		_, _ = fmt.Fprintf(a.Stderr, "check: unexpected argument %q\n", fs.Arg(0))
 		return ExitUsage
 	}
-	threshold := finding.Severity(*failOn)
-	switch threshold {
-	case finding.SeverityCritical, finding.SeverityHigh, finding.SeverityMedium, finding.SeverityLow:
-	default:
+	if !knownSeverity(finding.Severity(*failOn)) {
 		_, _ = fmt.Fprintf(a.Stderr, "check: unknown --fail-on %q (want critical, high, medium or low)\n", *failOn)
 		return ExitUsage
 	}
@@ -95,6 +93,12 @@ func (a *App) runCheck(ctx context.Context, args []string) int {
 	if err != nil {
 		_, _ = fmt.Fprintf(a.Stderr, "check: %v\n", err)
 		return ExitUsage
+	}
+	// An explicit --fail-on wins; without it the policy sets the threshold,
+	// as failOnSeverity does for verify --ci. No policy keeps the default.
+	threshold := finding.Severity(*failOn)
+	if *policyPath != "" && !flagGiven(fs, "fail-on") {
+		threshold = pol.FailOnSeverity
 	}
 
 	svc := scan.New(scan.Deps{
@@ -175,7 +179,30 @@ func checkPolicy(path string) (policy.Policy, error) {
 	if !present {
 		return policy.Policy{}, fmt.Errorf("policy %q: file not found", path)
 	}
+	if !knownSeverity(p.FailOnSeverity) {
+		return policy.Policy{}, fmt.Errorf("policy %q: unknown failOnSeverity %q (want critical, high, medium or low)", path, p.FailOnSeverity)
+	}
 	return p, nil
+}
+
+// flagGiven reports whether the command line set the named flag, as opposed
+// to the flag keeping its default.
+func flagGiven(fs *flag.FlagSet, name string) bool {
+	given := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			given = true
+		}
+	})
+	return given
+}
+
+func knownSeverity(s finding.Severity) bool {
+	switch s {
+	case finding.SeverityCritical, finding.SeverityHigh, finding.SeverityMedium, finding.SeverityLow:
+		return true
+	}
+	return false
 }
 
 // checkFolder returns dir as an absolute path with every symlink resolved, the
