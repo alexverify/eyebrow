@@ -76,6 +76,25 @@ type Mute struct {
 	By     string `json:"by,omitempty"`
 }
 
+// Ignores reports whether the policy suppresses ruleID, through IgnoreRules or
+// a Mute. verify and check share it, so a mute means the same in both.
+func (p Policy) Ignores(ruleID string) bool {
+	if ruleID == "" {
+		return false
+	}
+	for _, r := range p.IgnoreRules {
+		if r == ruleID {
+			return true
+		}
+	}
+	for _, m := range p.Mutes {
+		if m.Rule == ruleID {
+			return true
+		}
+	}
+	return false
+}
+
 // Default is the policy used when no policy file is present.
 func Default() Policy {
 	return Policy{FailOnSeverity: finding.SeverityHigh}
@@ -147,14 +166,6 @@ func capabilityExpansionDetail(d lockfile.CapabilityDiff) string {
 func Evaluate(p Policy, locked, current lockfile.Lockfile) Result {
 	p = p.Normalize()
 
-	ignored := make(map[string]bool, len(p.IgnoreRules)+len(p.Mutes))
-	for _, r := range p.IgnoreRules {
-		ignored[r] = true
-	}
-	for _, m := range p.Mutes {
-		ignored[m.Rule] = true
-	}
-
 	// Per-finding "flagged safe" sign-offs live on the locked entry; an acked
 	// finding is an accepted false positive and does not fail the gate.
 	safe := make(map[string]map[string]bool, len(locked.Artifacts))
@@ -171,7 +182,7 @@ func Evaluate(p Policy, locked, current lockfile.Lockfile) Result {
 
 	var violations []Violation
 	for _, af := range lockfile.NewFindingsByArtifact(locked, current, p.FailOnSeverity) {
-		if ignored[af.RuleID] {
+		if p.Ignores(af.RuleID) {
 			continue
 		}
 		if safe[af.ArtifactID][lockfile.FindingKey(af.Finding)] {

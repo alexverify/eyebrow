@@ -276,3 +276,15 @@ func TestEvaluateNoListsIsClean(t *testing.T) {
 		t.Fatalf("no lists configured → no list violations, got %+v", res.Violations)
 	}
 }
+
+func TestIgnoresCoversIgnoreRulesAndMutes(t *testing.T) {
+	p := Policy{
+		IgnoreRules: []string{"A"},
+		Mutes:       []Mute{{Rule: "B", Reason: "first-party", By: "sec"}},
+	}
+	for rule, want := range map[string]bool{"A": true, "B": true, "C": false, "": false} {
+		if got := p.Ignores(rule); got != want {
+			t.Errorf("Ignores(%q) = %v, want %v", rule, got, want)
+		}
+	}
+}
