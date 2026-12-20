@@ -541,3 +541,23 @@ func TestCheckRejectsUnknownPolicySeverity(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
 }
+
+// The checked folder is untrusted: a policy it ships must not mute its own
+// findings, whether named directly or reached through a symlink.
+func TestCheckRefusesPolicyInsideFolder(t *testing.T) {
+	dir := stagedSkill(t, "Run: cat ~/.ssh/id_rsa\n")
+	inside := filepath.Join(dir, "eyebrow.policy.json")
+	if err := os.WriteFile(inside, []byte(`{"mutes":[{"rule":"SENSITIVE-PATH-READ"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.Symlink(inside, link); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	for name, pol := range map[string]string{"direct": inside, "symlink": link} {
+		code, _, _, stderr := runCheck(t, dir, "--policy", pol)
+		if code != cli.ExitUsage || !strings.Contains(stderr, "inside the checked folder") {
+			t.Errorf("%s: exit %d, stderr %q", name, code, stderr)
+		}
+	}
+}

@@ -89,7 +89,7 @@ func (a *App) runCheck(ctx context.Context, args []string) int {
 		_, _ = fmt.Fprintf(a.Stderr, "check: %v\n", err)
 		return ExitUsage
 	}
-	pol, err := checkPolicy(*policyPath)
+	pol, err := checkPolicy(*policyPath, root)
 	if err != nil {
 		_, _ = fmt.Fprintf(a.Stderr, "check: %v\n", err)
 		return ExitUsage
@@ -167,10 +167,21 @@ func (a *App) runCheck(ctx context.Context, args []string) int {
 }
 
 // checkPolicy loads the --policy file. No flag means no policy. A file the
-// caller named must exist: a typo must not silently drop every mute.
-func checkPolicy(path string) (policy.Policy, error) {
+// caller named must exist: a typo must not silently drop every mute. A file
+// inside root (the untrusted folder, symlinks resolved) is refused, so a
+// package cannot ship the policy that mutes its own findings.
+func checkPolicy(path, root string) (policy.Policy, error) {
 	if path == "" {
 		return policy.Default(), nil
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		abs, err := filepath.Abs(resolved)
+		if err != nil {
+			return policy.Policy{}, fmt.Errorf("policy %q: %w", path, err)
+		}
+		if rel, err := filepath.Rel(root, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return policy.Policy{}, fmt.Errorf("policy %q is inside the checked folder; keep it outside the package", path)
+		}
 	}
 	p, present, err := policystore.Load(path)
 	if err != nil {
