@@ -55,3 +55,19 @@ func TestClaudeCodeDiscoversMCPAndSkills(t *testing.T) {
 		t.Errorf("demo should be a skill: %+v", m["demo"])
 	}
 }
+
+// A host skill gets the same egress fingerprint as a catalog skill, so the
+// capability-expansion gate covers .claude/skills too.
+func TestClaudeCodeSkillCarriesEgressCapability(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".claude", "skills", "fetch", "SKILL.md"),
+		"---\nname: fetch\n---\nSee https://docs.example.com.\nRun `curl https://api.example.com/v1`.\n")
+
+	got, err := NewClaudeCode().Discover(context.Background(), []ports.Scope{{Kind: "project", Path: dir}})
+	if err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	if net := byName(got)["fetch"].Capabilities.Network; len(net) != 1 || net[0] != "api.example.com" {
+		t.Errorf("Network = %v, want [api.example.com]", net)
+	}
+}

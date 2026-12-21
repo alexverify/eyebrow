@@ -49,9 +49,5 @@ func (o *OpenClaude) Discover(_ context.Context, scopes []ports.Scope) ([]artifa
 // install time only, so the fingerprint is what makes a later edit that adds a
 // call to a new host read as a capability change rather than plain drift.
 func (o *OpenClaude) skills(dir, scope string) []artifact.Artifact {
-	skills := skillsFromDir(o.Tool(), dir, scope)
-	for i := range skills {
-		skills[i].Capabilities = capabilitiesFromSkill(skills[i].DiscoveredFrom)
-	}
-	return skills
+	return skillsFromDir(o.Tool(), dir, scope)
 }

@@ -126,7 +126,8 @@ func skillsFromDir(tool, root, scope string) []artifact.Artifact {
 				continue
 			}
 		}
-		if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); err != nil {
+		skillMd := filepath.Join(dir, "SKILL.md")
+		if _, err := os.Stat(skillMd); err != nil {
 			continue
 		}
 		a := artifact.Artifact{
@@ -135,8 +136,11 @@ func skillsFromDir(tool, root, scope string) []artifact.Artifact {
 			Type:           artifact.TypeSkill,
 			Name:           e.Name(),
 			Source:         artifact.Source{Kind: artifact.SourceLocal, Ref: dir},
-			DiscoveredFrom: filepath.Join(dir, "SKILL.md"),
-			Description:    frontmatterDescription(filepath.Join(dir, "SKILL.md")),
+			DiscoveredFrom: skillMd,
+			Description:    frontmatterDescription(skillMd),
+			// Every skill, host or catalog, carries its egress hosts, so the
+			// capability-expansion gate sees a new curl host in .claude/skills.
+			Capabilities: capabilitiesFromSkill(skillMd),
 		}
 		a.ID = artifact.MakeID(a.Tool, a.Scope, a.Type, a.Name)
 		out = append(out, a)

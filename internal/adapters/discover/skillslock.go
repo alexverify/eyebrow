@@ -48,9 +48,6 @@ func (s *SkillsLock) Discover(_ context.Context, scopes []ports.Scope) ([]artifa
 			continue // AEON adapter owns this layout — avoid double-reporting
 		}
 		skills := skillsFromDir(s.Tool(), filepath.Join(sc.Path, "skills"), sc.String())
-		for i := range skills {
-			skills[i].Capabilities = capabilitiesFromSkill(skills[i].DiscoveredFrom)
-		}
 		applySkillsLockPins(sc.Path, skills)
 		out = append(out, skills...)
 	}

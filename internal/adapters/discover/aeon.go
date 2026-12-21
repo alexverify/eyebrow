@@ -41,9 +41,6 @@ func (a *Aeon) Discover(_ context.Context, scopes []ports.Scope) ([]artifact.Art
 			continue // a declared layout owns this root
 		}
 		skills := skillsFromDir(a.Tool(), filepath.Join(sc.Path, "skills"), sc.String())
-		for i := range skills {
-			skills[i].Capabilities = capabilitiesFromSkill(skills[i].DiscoveredFrom)
-		}
 		out = append(out, skills...)
 	}
 	return out, nil
