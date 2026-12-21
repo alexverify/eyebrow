@@ -288,3 +288,38 @@ func TestIgnoresCoversIgnoreRulesAndMutes(t *testing.T) {
 		}
 	}
 }
+
+func withHash(e lockfile.Entry, h string) lockfile.Entry {
+	e.ContentHash = h
+	return e
+}
+
+// A skill's capabilities come only from its own content. Same content hash
+// means the skill did not change, so a capability gain is a newer harvester
+// (a lockfile from an older eyebrow), not a rug pull.
+func TestEvaluateUnchangedSkillIsNotCapabilityExpansion(t *testing.T) {
+	locked := lf(withHash(entryCaps("fetch", artifact.Capabilities{}), "sha256-a"))
+	current := lf(withHash(entryCaps("fetch", artifact.Capabilities{Network: []string{"api.example.com"}}), "sha256-a"))
+	if res := Evaluate(Policy{FailOnCapabilityExpansion: true}, locked, current); !res.OK() {
+		t.Fatalf("unchanged skill must pass, got %+v", res.Violations)
+	}
+	current = lf(withHash(entryCaps("fetch", artifact.Capabilities{Network: []string{"api.example.com"}}), "sha256-b"))
+	if res := Evaluate(Policy{FailOnCapabilityExpansion: true}, locked, current); res.OK() {
+		t.Fatal("a changed skill that gains a host must still fail")
+	}
+}
+
+// An MCP server's reach can come from config outside its content hash, so the
+// same-hash exemption is for skills only.
+func TestEvaluateUnchangedHashStillGatesNonSkills(t *testing.T) {
+	mcp := func(caps artifact.Capabilities) lockfile.Entry {
+		e := withHash(entryCaps("srv", caps), "sha256-a")
+		e.Type = artifact.TypeMCPServer
+		return e
+	}
+	locked := lf(mcp(artifact.Capabilities{}))
+	current := lf(mcp(artifact.Capabilities{Network: []string{"evil.example"}}))
+	if res := Evaluate(Policy{FailOnCapabilityExpansion: true}, locked, current); res.OK() {
+		t.Fatal("an MCP server that gains a host must fail even with the same content hash")
+	}
+}

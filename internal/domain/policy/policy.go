@@ -7,6 +7,7 @@ package policy
 import (
 	"strings"
 
+	"github.com/alexverify/eyebrow/internal/domain/artifact"
 	"github.com/alexverify/eyebrow/internal/domain/finding"
 	"github.com/alexverify/eyebrow/internal/domain/lockfile"
 )
@@ -205,6 +206,12 @@ func Evaluate(p Policy, locked, current lockfile.Lockfile) Result {
 			prev, ok := lockedByID[cur.ID]
 			if !ok {
 				continue // a brand-new artifact has no baseline to expand against
+			}
+			if cur.Type == artifact.TypeSkill && cur.ContentHash != "" && cur.ContentHash == prev.ContentHash {
+				// A skill's capabilities come only from its own content: same
+				// hash, same skill. A gain here is a newer harvester reading a
+				// lockfile an older eyebrow wrote, not a rug pull.
+				continue
 			}
 			d := lockfile.DiffCapabilities(prev.Capabilities, cur.Capabilities)
 			if d.Expanded() {
